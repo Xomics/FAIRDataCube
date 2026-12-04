@@ -7,5 +7,5 @@ nginx_conf="/etc/nginx/conf.d/tls_main.conf"
 sed -i 's|root /var/www/html;|location \/ {\n    \tindex index_fdcube.html;\n } |' "$nginx_conf"
 #cat app_ports.conf >> "$nginx_conf"
 sed -i 's|index index.html index.htm;||' "$nginx_conf"
-cat app_ports.conf >> /etc/nginx/conf.d/ssl_main.conf
+cat app_ports.conf >> /etc/nginx/conf.d/tls_main.conf
 systemctl restart nginx.service
