@@ -62,8 +62,8 @@
           </body>
           </html>
 
-    - name: Add the location block to nginx
-      script: init.sh
+    # - name: Add the location block to nginx
+    #   script: init.sh
 
     - name: copy everything to /opt/fdcube
       command: cp -r ./{{ item }} /rsc/plugins/fdcube
@@ -75,7 +75,7 @@
         - "others/"
         - "xomics-to-go/"
 
-    - name: Run docker-compose
-      command:
-        cmd: docker compose up -d
-        chdir: /rsc/plugins/fdcube/
+    # - name: Run docker-compose
+    #   command:
+    #     cmd: docker compose up -d
+    #     chdir: /rsc/plugins/fdcube/
