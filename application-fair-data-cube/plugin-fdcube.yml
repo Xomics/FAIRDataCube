@@ -1,44 +1,71 @@
 ---
+# FD-Cube component for SURF Research Cloud.
+#
+# Follows the pattern of SURF's "Demo Web Apps" component:
+#   - requires SURF's Nginx component in the catalog item (placed before the external component)
+#   - adds location blocks to /etc/nginx/app-location-conf.d/authentication.conf
+#   - serves everything on the workspace's normal HTTPS address, by path:
+#       https://<workspace>/          -> FD-Cube landing page (no login)
+#       https://<workspace>/fdp/      -> FAIR Data Point (SRAM login)
+#       https://<workspace>/graphdb/  -> GraphDB workbench (SRAM login)
+#
 - name: Install and configure fdcube
   gather_facts: true
   hosts: localhost
   become: true
 
+  vars:
+    fdcube_dir: /rsc/plugins/fdcube
+    fdp_path: /fdp
+    graphdb_path: /graphdb
+
   tasks:
 
     - name: Create /rsc/plugins/fdcube/ folder
       ansible.builtin.file:
-        path: /rsc/plugins/fdcube
+        path: "{{ fdcube_dir }}"
         recurse: yes
         state: directory
         mode: '0700'
 
-    - name: Create Nginx includes directory
-      ansible.builtin.file:
-        path: /etc/nginx/includes
-        state: directory
+    - name: Copy everything to /rsc/plugins/fdcube
+      command: cp -r ./{{ item }} {{ fdcube_dir }}
+      with_items:
+        - "docker-compose.yml"
+        - "bootstrap/"
+        - "docs/"
+        - "metadata/"
+        - "others/"
+        - "xomics-to-go/"
 
-    - name: Create ssl.conf file
-      copy:
+    - name: Set FAIR Data Point client URL and persistent URL
+      ansible.builtin.replace:
+        path: "{{ fdcube_dir }}/metadata/fdp/application.yml"
+        regexp: '^(\s*{{ item }}:).*$'
+        replace: '\1 https://{{ rsc_nginx_service_url }}{{ fdp_path }}'
+      with_items:
+        - clientUrl
+        - persistentUrl
+
+    - name: Tell FDP client and GraphDB that they run under a sub-path
+      ansible.builtin.copy:
+        dest: "{{ fdcube_dir }}/docker-compose.override.yml"
+        mode: '0644'
         content: |
-          ssl_certificate /etc/letsencrypt/live/{{rsc_nginx_service_url}}/fullchain.pem; # managed by Certbot
-          ssl_certificate_key /etc/letsencrypt/live/{{rsc_nginx_service_url}}/privkey.pem; # managed by Certbot
-          include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
-          ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
+          services:
+            fdp_client:
+              environment:
+                FDP_HOST: fdp
+                PUBLIC_PATH: {{ fdp_path }}
+            graphdb:
+              command:
+                - "-Dgraphdb.home=/opt/graphdb/home"
+                - "-Dgraphdb.external-url=https://{{ rsc_nginx_service_url }}{{ graphdb_path }}/"
 
-        dest: /etc/nginx/includes/ssl.conf
-        mode: 0644
-
-    # - name: copy index_fdcube.html to /usr/share/nginx/html/index_fdcube.html
-    #   copy:
-    #     src: index_fdcube.html
-    #     dest: /usr/share/nginx/html/index_fdcube.html
-    #     mode: '0700'
-
-    - name: copy index_fdcube.html to /usr/share/nginx/html/index_fdcube.html
-      copy:
+    - name: Create index_fdcube.html (landing page)
+      ansible.builtin.copy:
         dest: /usr/share/nginx/html/index_fdcube.html
-        mode: 0644
+        mode: '0644'
         content: |
           <!DOCTYPE html>
           <html>
@@ -56,26 +83,69 @@
           <h1>Welcome to FD CUBE!</h1>
           <p>Go to:<br/>
 
-          <a href="https://{{rsc_nginx_service_url}}:8001/">Fair Data Point</a>.<br/>
-          <a href="https://{{rsc_nginx_service_url}}:8002/">Graph DB</a>.<br/>
+          <a href="https://{{ rsc_nginx_service_url }}{{ fdp_path }}/">Fair Data Point (with login via SRAM)</a>.<br/>
+          <a href="https://{{ rsc_nginx_service_url }}{{ graphdb_path }}/">Graph DB (with login via SRAM)</a>.<br/>
 
           </body>
           </html>
 
-    # - name: Add the location block to nginx
-    #   script: init.sh
+    - name: Add FD-Cube locations to nginx, with SRAM authentication
+      ansible.builtin.blockinfile:
+        path: /etc/nginx/app-location-conf.d/authentication.conf
+        marker: "# {mark} FD-Cube locations (managed by plugin-fdcube.yml)"
+        block: |
+          # Landing page, no login required
+          location / {
+            root /usr/share/nginx/html;
+            index index_fdcube.html;
+          }
 
-    - name: copy everything to /opt/fdcube
-      command: cp -r ./{{ item }} /rsc/plugins/fdcube
-      with_items:
-        - "docker-compose.yml"
-        - "bootstrap/"
-        - "docs/"
-        - "metadata/"
-        - "others/"
-        - "xomics-to-go/"
+          # FAIR Data Point (web app 1), SRAM login
+          location {{ fdp_path }}/ {
+            error_page 401 = @custom_401;
+            auth_request /validate;
+            auth_request_set $username $upstream_http_username;
+            proxy_set_header REMOTE_USER $username;
+            proxy_pass http://127.0.0.1:8080/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            client_max_body_size 10G;
+          }
+          # Add a trailing slash to the URL
+          location = {{ fdp_path }} {
+            return 301 $scheme://$host$uri/;
+          }
 
-    # - name: Run docker-compose
-    #   command:
-    #     cmd: docker compose up -d
-    #     chdir: /rsc/plugins/fdcube/
+          # GraphDB workbench (web app 2), SRAM login
+          location {{ graphdb_path }}/ {
+            error_page 401 = @custom_401;
+            auth_request /validate;
+            auth_request_set $username $upstream_http_username;
+            proxy_set_header REMOTE_USER $username;
+            proxy_pass http://127.0.0.1:7200/;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            client_max_body_size 10G;
+          }
+          # Add a trailing slash to the URL
+          location = {{ graphdb_path }} {
+            return 301 $scheme://$host$uri/;
+          }
+
+    - name: Restart nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted
+
+    - name: Run docker-compose
+      command:
+        cmd: docker compose up -d
+        chdir: "{{ fdcube_dir }}"

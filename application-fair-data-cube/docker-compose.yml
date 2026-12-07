@@ -13,7 +13,7 @@ services:
     restart: always
     hostname: graphdb
     ports:
-      - 7200:7200
+      - 127.0.0.1:7200:7200   # only reachable via nginx (SRAM login)
     volumes:
       - ./bootstrap/graphdb-data:/opt/graphdb/home
     networks:
@@ -53,7 +53,7 @@ services:
     depends_on:
       - fdp
     ports:
-      - 8080:80
+      - 127.0.0.1:8080:80     # only reachable via nginx (SRAM login)
     networks:
       - default
 
