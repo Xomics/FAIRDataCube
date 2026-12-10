@@ -59,7 +59,7 @@ services:
 
   # Mongo for FDP server    
   mongo:
-    image: mongo:4.2.3
+    image: mongo:8.0
     restart: always
     #ports:
     #  - 27017:27017
